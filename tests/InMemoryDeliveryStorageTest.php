@@ -551,6 +551,136 @@ final class InMemoryDeliveryStorageTest
         yield 'exhausted' => [[['attempts' => 5, 'agoSeconds' => 0]]];
     }
 
+    // ── claim fencing (#38) ──────────────────────────────────────────────────
+
+    public function aClaimedCopyCarriesItsLeaseAndTheStoredOneDoesNot(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+
+        [$claimed] = $this->claim();
+
+        Assert::same($claimed->getClaimToken(), 'claim-1');
+        Assert::null($this->fixture->getById('d0')?->getClaimToken());
+
+        $this->fixture->save($claimed->withAttempt($this->now, error: 'HTTP 503'));
+
+        Assert::null($this->fixture->getById('d0')?->getClaimToken());
+        Assert::same($this->fixture->getById('d0')?->getAttempts(), 1);
+    }
+
+    public function claimsInQueueOrderWhateverOrderTheDeliveriesWereSaved(): void
+    {
+        $this->fixture->save($this->delivery('d2', '2026-08-22 10:00:05'));
+        $this->fixture->save($this->delivery('d1', '2026-08-22 10:00:00'));
+        $this->fixture->save($this->delivery('d0', '2026-08-22 10:00:00'));
+
+        Assert::same($this->ids($this->claim()), ['d0', 'd1', 'd2']);
+    }
+
+    public function everyClaimCallHandsOutItsOwnToken(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+        $this->fixture->save($this->delivery('d1', '2026-08-22 10:00:01'));
+
+        [$first] = $this->claim(limit: 1);
+        [$second] = $this->claim(limit: 1);
+
+        Assert::same($first->getClaimToken(), 'claim-1');
+        Assert::same($second->getClaimToken(), 'claim-2');
+    }
+
+    public function aStaleReleaseDoesNotFreeTheNewHoldersLease(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+        [$a] = $this->claim();
+        [$b] = $this->claim($this->now->modify('+300 seconds'));
+
+        Assert::same($b->getClaimToken(), 'claim-2');
+        Assert::false($this->fixture->releaseClaim($a->withAttempt($this->now->modify('+310 seconds'))));
+        Assert::same($this->claim($this->now->modify('+311 seconds')), []);
+        Assert::true($this->fixture->releaseClaim($b));
+    }
+
+    public function aStaleCopyDoesNotRollTheAttemptsBack(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+        [$a] = $this->claim();
+        $later = $this->now->modify('+300 seconds');
+        [$b] = $this->claim($later);
+        $this->fixture->save($b->withAttempt($later, error: 'HTTP 503'));
+        $this->fixture->save($b->withAttempt($later, error: 'HTTP 503')->withAttempt($later, error: 'HTTP 502'));
+
+        $this->fixture->save($a->withAttempt($this->now, error: 'timeout'));
+
+        Assert::same($this->fixture->getById('d0')?->getAttempts(), 2);
+        Assert::same($this->fixture->getById('d0')?->getLastError(), 'HTTP 502');
+    }
+
+    public function aStaleCopyCannotFinishTheDelivery(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+        $this->fixture->save($this->delivery('d1', '2026-08-22 10:00:01'));
+        [$a0, $a1] = $this->claim();
+        $this->claim($this->now->modify('+300 seconds'));
+
+        $this->fixture->markDelivered($a0->withAttempt($this->now));
+        $this->fixture->markFailed($a1->withAttempt($this->now, error: 'HTTP 410'));
+
+        Assert::same($this->fixture->getById('d0')?->getStatus(), WebhookDeliveryStatus::Pending);
+        Assert::same($this->fixture->getById('d0')?->getAttempts(), 0);
+        Assert::same($this->fixture->getById('d1')?->getStatus(), WebhookDeliveryStatus::Pending);
+    }
+
+    public function aCopyWhoseLeaseRanOutStillWritesWhileNobodyReclaimedIt(): void
+    {
+        // an overrun alone is not a lost lease: until another worker claims the
+        // delivery, the slow worker is still its only holder
+        $this->fixture->save($this->delivery('d0'));
+        [$claimed] = $this->claim();
+
+        $this->fixture->markDelivered($claimed->withAttempt($this->now->modify('+900 seconds')));
+
+        Assert::same($this->fixture->getById('d0')?->getStatus(), WebhookDeliveryStatus::Delivered);
+        Assert::null($this->fixture->getById('d0')?->getClaimToken());
+    }
+
+    public function aReleasedOrFinishedLeaseNoLongerAcceptsItsCopy(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+        [$claimed] = $this->claim();
+        $attempted = $claimed->withAttempt($this->now, error: 'HTTP 503');
+        $this->fixture->save($attempted);
+
+        Assert::true($this->fixture->releaseClaim($attempted));
+        Assert::false($this->fixture->releaseClaim($attempted));
+
+        $this->fixture->save($attempted->withAttempt($this->now));
+
+        Assert::same($this->fixture->getById('d0')?->getAttempts(), 1);
+    }
+
+    public function anUnclaimedCopyIsNotFenced(): void
+    {
+        // single-worker setups read with findPending() and never lease
+        $this->fixture->save($this->delivery('d0'));
+        $this->claim();
+
+        $this->fixture->save($this->delivery('d0')->withAttempt($this->now));
+
+        Assert::same($this->fixture->getById('d0')?->getAttempts(), 1);
+        Assert::true($this->fixture->releaseClaim($this->delivery('d0')));
+    }
+
+    public function clearForgetsTheTokenSequence(): void
+    {
+        $this->fixture->save($this->delivery('d0'));
+        $this->claim();
+        $this->fixture->clear();
+        $this->fixture->save($this->delivery('d0'));
+
+        Assert::same($this->claim()[0]->getClaimToken(), 'claim-1');
+    }
+
     /**
      * @param list<WebhookDelivery> $deliveries
      *

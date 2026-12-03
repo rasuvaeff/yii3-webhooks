@@ -35,6 +35,22 @@ use DateTimeImmutable;
  * becomes claimable again once its lease expires, so a worker killed mid-flight
  * never strands a delivery in a state nothing recovers from.
  *
+ * A lease that expires under a worker still delivering lets a second worker
+ * claim the delivery, and the receiver gets it twice — that much is the price
+ * of a lease. The late worker must not do more damage than that, so every
+ * claim is fenced: each copy {@see self::claimReady()} hands out carries the
+ * token of its lease ({@see WebhookDelivery::getClaimToken()}), and
+ * {@see WebhookDeliveryStorage::save()}, {@see WebhookDeliveryStorage::markDelivered()},
+ * {@see WebhookDeliveryStorage::markFailed()} and {@see self::releaseClaim()}
+ * apply a claimed copy only while that token is still the delivery's current
+ * lease. Once another worker has claimed it, or it was finished or released,
+ * the write is dropped: a stale release cannot free the new holder's lease,
+ * and a stale copy cannot roll the attempt count back. A copy without a token
+ * — created, read with {@see WebhookDeliveryStorage::findPending()} or
+ * {@see WebhookDeliveryStorage::getById()} — is not fenced. An expired lease
+ * nobody has reclaimed still belongs to its worker: an overrun alone does not
+ * cost the late worker its write.
+ *
  * @api
  */
 interface ClaimingDeliveryStorage extends WebhookDeliveryStorage
@@ -69,6 +85,11 @@ interface ClaimingDeliveryStorage extends WebhookDeliveryStorage
      * core's business. The threshold of the highest key applies to every larger
      * attempt count as well: the delay stops growing once it reaches the cap.
      *
+     * Every returned delivery carries the token of the lease just written
+     * ({@see WebhookDelivery::withClaimToken()}); one token per call is enough,
+     * as long as no two calls share one. The stored delivery itself carries
+     * none.
+     *
      * Every returned delivery must be moved on by the caller — with
      * {@see WebhookDeliveryStorage::markDelivered()},
      * {@see WebhookDeliveryStorage::markFailed()}, or {@see self::releaseClaim()}
@@ -95,9 +116,12 @@ interface ClaimingDeliveryStorage extends WebhookDeliveryStorage
      * Gives a lease back before it expires, so the delivery is claimable again
      * as soon as its backoff allows instead of after the full lease.
      *
-     * Call it for a delivery this worker has claimed and is not terminating.
-     * Returns true when a lease was actually cleared — false means the delivery
-     * is unknown, no longer pending, or was not leased at all.
+     * Call it for a delivery this worker has claimed and is not terminating,
+     * after saving its attempt — the release ends the lease, and a later write
+     * of the same claimed copy is dropped. Returns true when a lease was
+     * actually cleared — false means the delivery is unknown, no longer
+     * pending, not leased at all, or leased under another token than the one
+     * the passed copy carries.
      */
     public function releaseClaim(WebhookDelivery $delivery): bool;
 }

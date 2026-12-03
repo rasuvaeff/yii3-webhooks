@@ -3,6 +3,42 @@
 Only versions that need manual steps are listed. Anything not mentioned here is
 a drop-in update.
 
+## 2.x → 3.0
+
+Nothing changes for code that only *uses* a storage: the worker protocol in the
+README is the same, and `InMemoryDeliveryStorage` and `rasuvaeff/yii3-webhooks-db`
+3.x implement the new rule. A storage you implemented yourself needs one step,
+and nothing in the PHP signatures forces you to notice it —
+`roave/backward-compatibility-check` reports this release as clean.
+
+### `ClaimingDeliveryStorage` implementations must fence on the claim token
+
+In 2.x a lease that expired under a slow worker let that worker, once it
+finished, clear the lease a second worker had just taken (`releaseClaim()`
+carried no owner) and write its stale attempt count over the newer one
+(`save()`, `markDelivered()`, `markFailed()`). See issue #38.
+
+3.0 adds a claim token to `WebhookDelivery` (`getClaimToken()`,
+`withClaimToken()`, optional constructor argument `claimToken`). An
+implementation must:
+
+1. In `claimReady()`, store a token with the lease it writes (one per call is
+   enough, never shared between calls) and return each delivery as
+   `$delivery->withClaimToken($token)`.
+2. In `save()`, `markDelivered()`, `markFailed()` and `releaseClaim()`, when
+   `$delivery->getClaimToken()` is not `null`, apply the write only if the
+   stored lease token equals it — for SQL, add `claimed_by = :token` to the
+   `WHERE` of the `UPDATE`; a claimed copy is never an insert. A copy without a
+   token is written as before.
+3. Never persist the token as part of the delivery, and clear the stored lease
+   token together with the lease (on `markDelivered()`, `markFailed()`,
+   `releaseClaim()`), so a finished or released lease no longer accepts its
+   copy.
+
+Do not drop the token when the lease merely expires: until another worker
+claims the delivery, the slow worker is still its only holder and its write
+must go through. The token must not be an empty string.
+
 ## 1.x → 2.0
 
 Three of the breaking changes need a decision from you before you deploy:

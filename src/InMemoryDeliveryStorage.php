@@ -21,17 +21,24 @@ final class InMemoryDeliveryStorage implements ClaimingDeliveryStorage, Iterator
     private array $deliveries = [];
 
     /**
-     * Leases, by delivery id — the in-memory equivalent of the `claimed_at`
-     * column a database backend keeps.
+     * Leases, by delivery id — the in-memory equivalent of the `claimed_at` and
+     * `claimed_by` columns a database backend keeps.
      *
-     * @var array<string, DateTimeImmutable>
+     * @var array<string, array{at: DateTimeImmutable, token: non-empty-string}>
      */
     private array $claims = [];
+
+    private int $claimBatches = 0;
 
     #[\Override]
     public function save(WebhookDelivery $delivery): void
     {
+        if (!$this->mayWrite($delivery)) {
+            return;
+        }
+
         $existing = $this->deliveries[$delivery->getId()] ?? null;
+        $delivery = $delivery->withClaimToken(null);
 
         // the status of a delivery already stored belongs to mark*/claim, not
         // to whoever holds a copy of it: an unconditional write lets a worker
@@ -74,10 +81,14 @@ final class InMemoryDeliveryStorage implements ClaimingDeliveryStorage, Iterator
 
         usort($claimable, $this->compareQueueOrder(...));
 
-        $claimed = array_slice($claimable, 0, $limit);
+        $claimed = [];
+        // one token per call, as a database backend writes one per UPDATE;
+        // a counter keeps runs against this storage reproducible
+        $token = 'claim-' . ++$this->claimBatches;
 
-        foreach ($claimed as $delivery) {
-            $this->claims[$delivery->getId()] = $now;
+        foreach (array_slice($claimable, 0, $limit) as $delivery) {
+            $this->claims[$delivery->getId()] = ['at' => $now, 'token' => $token];
+            $claimed[] = $delivery->withClaimToken($token);
         }
 
         return $claimed;
@@ -92,6 +103,7 @@ final class InMemoryDeliveryStorage implements ClaimingDeliveryStorage, Iterator
         if (!$stored instanceof WebhookDelivery
             || $stored->getStatus() !== WebhookDeliveryStatus::Pending
             || !isset($this->claims[$id])
+            || !$this->mayWrite($delivery)
         ) {
             return false;
         }
@@ -135,6 +147,7 @@ final class InMemoryDeliveryStorage implements ClaimingDeliveryStorage, Iterator
     {
         $this->deliveries = [];
         $this->claims = [];
+        $this->claimBatches = 0;
     }
 
     /**
@@ -148,19 +161,35 @@ final class InMemoryDeliveryStorage implements ClaimingDeliveryStorage, Iterator
         $id = $delivery->getId();
         $stored = $this->deliveries[$id] ?? null;
 
-        if (!$stored instanceof WebhookDelivery || $stored->getStatus() !== WebhookDeliveryStatus::Pending) {
+        if (!$stored instanceof WebhookDelivery
+            || $stored->getStatus() !== WebhookDeliveryStatus::Pending
+            || !$this->mayWrite($delivery)
+        ) {
             return;
         }
 
-        $this->deliveries[$id] = $delivery->withStatus($status);
+        $this->deliveries[$id] = $delivery->withStatus($status)->withClaimToken(null);
         unset($this->claims[$id]);
     }
 
     private function isLeaseFree(string $id, DateTimeImmutable $leaseExpiry): bool
     {
-        $claimedAt = $this->claims[$id] ?? null;
+        $claim = $this->claims[$id] ?? null;
 
-        return !$claimedAt instanceof DateTimeImmutable || $claimedAt <= $leaseExpiry;
+        return $claim === null || $claim['at'] <= $leaseExpiry;
+    }
+
+    /**
+     * A claimed copy writes only while its lease is the delivery's current one:
+     * once another worker has claimed the delivery, or it was finished or
+     * released, the copy is stale and the write is dropped. An unclaimed copy
+     * is not fenced.
+     */
+    private function mayWrite(WebhookDelivery $delivery): bool
+    {
+        $token = $delivery->getClaimToken();
+
+        return $token === null || ($this->claims[$delivery->getId()]['token'] ?? null) === $token;
     }
 
     /**

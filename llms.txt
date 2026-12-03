@@ -173,6 +173,17 @@ A claimed delivery stays `Pending`; ownership is a lease that expires, so a dead
 worker strands nothing. Exhausted deliveries (`attempts >= maxAttempts`) are
 claimed too — only the caller can mark them `Failed`.
 
+Claims are fenced (3.0): each copy from `claimReady()` carries its lease's token
+(`$delivery->getClaimToken()`, kept by `withAttempt()`/`withStatus()`). Once
+another worker has claimed the delivery, a late worker's `save()`,
+`markDelivered()`, `markFailed()` and `releaseClaim()` are dropped, so a lease
+overrun costs one duplicate POST and nothing else. Pass the claimed copy to
+those calls and save before releasing. Copies without a token (created, from
+`findPending()`/`getById()`) are not fenced. Implementing the interface:
+store a token per `claimReady()` call, return `withClaimToken($token)` copies,
+apply token-carrying writes only while the stored token matches
+(`WHERE claimed_by = :token`), clear it with the lease.
+
 ### WebhookDispatcher (implement your own)
 
 ```php

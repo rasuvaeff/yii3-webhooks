@@ -12,6 +12,7 @@ use Rasuvaeff\Yii3Webhooks\WebhookEndpoint;
 use Rasuvaeff\Yii3Webhooks\WebhookEvent;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Expect;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
 
@@ -169,5 +170,43 @@ final class WebhookDeliveryTest
 
         Assert::same($delivery->getEndpointUrl(), 'https://example.com/webhook');
         Assert::string($serialized)->notContains('secret');
+    }
+
+    public function theClaimTokenSurvivesEveryCopyButItsOwnWither(): void
+    {
+        $delivery = new WebhookDelivery(
+            id: 'd0',
+            eventId: 'evt-1',
+            eventType: 'test',
+            endpointUrl: 'https://example.com',
+            status: WebhookDeliveryStatus::Pending,
+            createdAt: new DateTimeImmutable('2026-08-22 10:00:00'),
+        );
+
+        Assert::null($delivery->getClaimToken());
+
+        $claimed = $delivery->withClaimToken('claim-1');
+
+        Assert::same($claimed->getClaimToken(), 'claim-1');
+        Assert::same($claimed->withAttempt(new DateTimeImmutable('2026-08-22 10:01:00'))->getClaimToken(), 'claim-1');
+        Assert::same($claimed->withStatus(WebhookDeliveryStatus::Delivered)->getClaimToken(), 'claim-1');
+        Assert::null($claimed->withClaimToken(null)->getClaimToken());
+        Assert::same($claimed->getId(), 'd0');
+        Assert::same($claimed->getAttempts(), 0);
+    }
+
+    public function rejectsAnEmptyClaimToken(): void
+    {
+        Expect::exception(InvalidArgumentException::class)->withMessage('Claim token must not be empty');
+
+        new WebhookDelivery(
+            id: 'd0',
+            eventId: 'evt-1',
+            eventType: 'test',
+            endpointUrl: 'https://example.com',
+            status: WebhookDeliveryStatus::Pending,
+            createdAt: new DateTimeImmutable('2026-08-22 10:00:00'),
+            claimToken: '',
+        );
     }
 }
