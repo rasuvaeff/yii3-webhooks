@@ -213,7 +213,7 @@ foreach ($batch as $delivery) {
 }
 ```
 
-`leaseSeconds` must outlive the slowest delivery attempt: a lease that expires while its worker is still delivering lets a second worker claim the same delivery. Every claimed delivery must be marked or released, or it waits out the whole lease before anyone sees it again.
+`leaseSeconds` must outlive the slowest delivery attempt: a lease that expires while its worker is still delivering lets a second worker claim the same delivery, and the receiver gets it twice. That duplicate is all an overrun costs: each claimed copy carries its lease's token, and once another worker has claimed the delivery, the late worker's `save()`, `markDelivered()`, `markFailed()` and `releaseClaim()` are dropped — it can neither free the new holder's lease nor roll the attempt count back. Pass the claimed copy (or a `withAttempt()` of it) to those calls, save before you release, and every claimed delivery must be marked or released, or it waits out the whole lease before anyone sees it again.
 
 A `WebhookDelivery` carries the event's id, type and destination — not its payload, and no way to reach the endpoint's secret. That split is deliberate: payloads are large and secrets should not sit next to a table anyone queries for delivery status. It does mean a worker that survives a restart needs two lookups of its own, and both should be done per batch rather than per delivery:
 
@@ -313,6 +313,8 @@ The length prefixes are what makes the message canonical: `.` is legal inside an
 | `getLastError()` | `?string` |
 | `withAttempt(at, error?)` | Returns new instance with incremented attempts |
 | `withStatus(status)` | Returns new instance with updated status |
+| `getClaimToken()` | `?string` — the lease a claimed copy was handed out under; `null` for an unclaimed copy |
+| `withClaimToken(token)` | For storage implementations: stamps (or strips, with `null`) the claim token |
 
 ### WebhookDeliveryStorage
 
@@ -340,6 +342,8 @@ Optional interface, extending `WebhookDeliveryStorage`, for backends that can ha
 Ownership is a lease, not a status: a claimed delivery stays `Pending`, and a worker that dies never strands it — the lease simply expires. Exhausted deliveries (`attempts >= maxAttempts`) are handed out too, because only the caller can mark them `Failed`.
 
 If you implement this interface, `claimReady()` writes the lease and nothing else. Moving the status to a "claimed"/"in-flight" value instead would put every claimed delivery outside the `Pending` that `markDelivered()`/`markFailed()` compare against, and their compare-and-set would silently stop recording outcomes.
+
+Every claim is fenced (3.0). `claimReady()` returns copies stamped with the token of the lease it wrote (`withClaimToken()`), and `save()`, `markDelivered()`, `markFailed()` and `releaseClaim()` apply a copy carrying a token only while that token is the delivery's current lease; the stored delivery carries none. A copy without a token is not fenced. An expired lease nobody reclaimed still belongs to its worker. [UPGRADE.md](UPGRADE.md) has the steps for a storage you implemented yourself.
 
 ### ReplayGuard
 

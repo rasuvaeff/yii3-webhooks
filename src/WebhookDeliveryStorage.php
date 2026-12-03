@@ -25,6 +25,11 @@ interface WebhookDeliveryStorage
      * status while claiming would put every claimed delivery outside the
      * `WHERE status = pending` those methods compare against, and their
      * compare-and-set would silently stop recording outcomes.
+     *
+     * A copy carrying a claim token ({@see WebhookDelivery::getClaimToken()})
+     * is written only while that token is the delivery's current lease — see
+     * {@see ClaimingDeliveryStorage}. The token itself is never stored as part
+     * of the delivery.
      */
     public function save(WebhookDelivery $delivery): void;
 
@@ -46,7 +51,9 @@ interface WebhookDeliveryStorage
     public function findPending(int $limit = 100): array;
 
     /**
-     * Marks the delivery as delivered, if it is still pending.
+     * Marks the delivery as delivered, if it is still pending — and, for a
+     * copy carrying a claim token, if that token is still the delivery's
+     * current lease (see {@see ClaimingDeliveryStorage}).
      *
      * The attempt state (attempts, last attempt, last error) of the passed
      * delivery is persisted along with the status.
@@ -54,7 +61,9 @@ interface WebhookDeliveryStorage
     public function markDelivered(WebhookDelivery $delivery): void;
 
     /**
-     * Marks the delivery as failed, if it is still pending.
+     * Marks the delivery as failed, if it is still pending — and, for a
+     * copy carrying a claim token, if that token is still the delivery's
+     * current lease (see {@see ClaimingDeliveryStorage}).
      *
      * The attempt state (attempts, last attempt, last error) of the passed
      * delivery is persisted along with the status.

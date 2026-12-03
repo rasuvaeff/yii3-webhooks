@@ -102,7 +102,16 @@ make release-check
   worker. `claimReady()` must also hand out deliveries with
   `attempts >= maxAttempts` — nothing else can terminate them.
   `markDelivered()`/`markFailed()` are a compare-and-set on `Pending`: the loser
-  of a race must not overwrite the winner's outcome. `InMemoryDeliveryStorage`
+  of a race must not overwrite the winner's outcome. **Claims are fenced (3.0,
+  #38):** `claimReady()` stamps each copy with its lease token, and `save()`,
+  `mark*()`, `releaseClaim()` drop a token-carrying copy whose token is no
+  longer the stored one — otherwise a worker whose lease overran frees the new
+  holder's lease and rolls `attempts` back. Token-less copies stay unfenced;
+  an expired but unreclaimed lease still accepts its worker. The token is never
+  stored with the delivery. `WorkerPoolSimulationTest`
+  (rasuvaeff/property-testing-sim) runs past the lease assumption and is the
+  guard: raise its `runs`/`maxLength` locally (20000 × 80) after touching the
+  claim path. `InMemoryDeliveryStorage`
   obeys the same rule, so a consumer debugged against it behaves the same in
   production.
 - **`WebhookEndpoint` treats the URL as attacker-controlled**: http/https only,

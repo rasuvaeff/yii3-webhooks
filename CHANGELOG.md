@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0 — 2026-12-03
+
+- **Breaking (storage contract):** claims are fenced (#38). A lease that ran out under a slow worker let it, once done, free the lease a second worker had just taken — so a third worker could claim the delivery inside a live lease — and write its stale attempt count over a newer one, handing back retry budget. `WebhookDelivery` now carries a claim token (`getClaimToken()`, `withClaimToken()`, constructor argument `claimToken`); `ClaimingDeliveryStorage::claimReady()` stamps every copy it returns, and `save()`, `markDelivered()`, `markFailed()` and `releaseClaim()` drop a claimed copy whose token is no longer the delivery's current lease. Unclaimed copies are not fenced, and an expired lease nobody reclaimed still accepts its worker's write. `InMemoryDeliveryStorage` implements the rule (tokens `claim-1`, `claim-2`, … per `claimReady()` call). Third-party `ClaimingDeliveryStorage` implementations must follow it — see [UPGRADE.md](UPGRADE.md); the PHP signatures do not change, so nothing fails at compile time.
+- Tests: deterministic simulation of three workers with leases that run out mid-delivery and crashes (`rasuvaeff/property-testing-sim` in `require-dev`); it found #38 and pins that an overrun costs a duplicate POST and nothing more.
+
 ## 2.0.2 — 2026-11-22
 
 - Mutation testing now counts uncovered code (`--with-uncovered`, template mutator settings): overall MSI 99% against `minMsi` 98. Added a test for claiming a delivery that has attempts but no recorded attempt time. `InMemoryDeliveryStorage::findPending()` and `WebhookRetryPolicy::fixed()` signatures reformatted to one parameter per line, no behaviour change.

@@ -12,6 +12,13 @@ use InvalidArgumentException;
  */
 final readonly class WebhookDelivery
 {
+    /**
+     * @param ?string $claimToken the lease this copy was handed out under, set by
+     *                            {@see ClaimingDeliveryStorage::claimReady()};
+     *                            null for a copy that was not claimed. A storage
+     *                            applies a write of a claimed copy only while that
+     *                            lease is still the delivery's current one
+     */
     public function __construct(
         private string $id,
         private string $eventId,
@@ -22,6 +29,7 @@ final readonly class WebhookDelivery
         private int $attempts = 0,
         private ?DateTimeImmutable $lastAttemptAt = null,
         private ?string $lastError = null,
+        private ?string $claimToken = null,
     ) {
         if ($id === '') {
             throw new InvalidArgumentException('Delivery id must not be empty');
@@ -33,6 +41,10 @@ final readonly class WebhookDelivery
 
         if ($attempts < 0) {
             throw new InvalidArgumentException('Attempts must be non-negative');
+        }
+
+        if ($claimToken === '') {
+            throw new InvalidArgumentException('Claim token must not be empty');
         }
     }
 
@@ -114,6 +126,7 @@ final readonly class WebhookDelivery
             attempts: $this->attempts,
             lastAttemptAt: $this->lastAttemptAt,
             lastError: $this->lastError,
+            claimToken: $this->claimToken,
         );
     }
 
@@ -129,6 +142,36 @@ final readonly class WebhookDelivery
             attempts: $this->attempts + 1,
             lastAttemptAt: $at,
             lastError: $error,
+            claimToken: $this->claimToken,
+        );
+    }
+
+    /**
+     * The lease this copy was claimed under, or null for an unclaimed copy.
+     */
+    public function getClaimToken(): ?string
+    {
+        return $this->claimToken;
+    }
+
+    /**
+     * For a {@see ClaimingDeliveryStorage} implementation: stamps the copy it
+     * hands out with the token of the lease it just wrote, or strips it (null)
+     * from the copy it keeps.
+     */
+    public function withClaimToken(?string $claimToken): self
+    {
+        return new self(
+            id: $this->id,
+            eventId: $this->eventId,
+            eventType: $this->eventType,
+            endpointUrl: $this->endpointUrl,
+            status: $this->status,
+            createdAt: $this->createdAt,
+            attempts: $this->attempts,
+            lastAttemptAt: $this->lastAttemptAt,
+            lastError: $this->lastError,
+            claimToken: $claimToken,
         );
     }
 }

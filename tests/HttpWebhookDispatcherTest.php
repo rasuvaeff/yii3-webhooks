@@ -61,9 +61,9 @@ final class HttpWebhookDispatcherTest
     #[DataProvider('privateResolutionProvider')]
     public function aHostNameThatResolvesIntoAPrivateNetworkIsAFailedAttemptNotAnException(array $addresses): void
     {
-        $resolver = new class ($addresses) implements Resolver {
+        $resolver = new readonly class ($addresses) implements Resolver {
             /** @param list<string> $addresses */
-            public function __construct(private readonly array $addresses) {}
+            public function __construct(private array $addresses) {}
 
             #[\Override]
             public function resolve(string $host): array
