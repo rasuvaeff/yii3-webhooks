@@ -9,6 +9,11 @@
 [![License](https://poser.pugx.org/rasuvaeff/yii3-webhooks/license)](https://packagist.org/packages/rasuvaeff/yii3-webhooks)
 [Русская версия](README.ru.md)
 
+> **This package is frozen.** It is marked abandoned in favour of
+> [`rasuvaeff/webhooks`](https://packagist.org/packages/rasuvaeff/webhooks): the same
+> code under a framework-agnostic name, where development continues. See the
+> `UPGRADE.md` of the new package for the steps.
+
 HMAC-signed webhook infrastructure for Yii3: outbound signing, inbound
 verification, replay protection, and delivery retry policy. It signs the exact
 payload bytes you send or receive; no hard HTTP client dependency — bring your

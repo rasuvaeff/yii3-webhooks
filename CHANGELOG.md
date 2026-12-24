@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The package is frozen and marked abandoned in favour of `rasuvaeff/webhooks`. No code changes.
+
 ## 3.0.0 — 2026-12-03
 
 - **Breaking (storage contract):** claims are fenced (#38). A lease that ran out under a slow worker let it, once done, free the lease a second worker had just taken — so a third worker could claim the delivery inside a live lease — and write its stale attempt count over a newer one, handing back retry budget. `WebhookDelivery` now carries a claim token (`getClaimToken()`, `withClaimToken()`, constructor argument `claimToken`); `ClaimingDeliveryStorage::claimReady()` stamps every copy it returns, and `save()`, `markDelivered()`, `markFailed()` and `releaseClaim()` drop a claimed copy whose token is no longer the delivery's current lease. Unclaimed copies are not fenced, and an expired lease nobody reclaimed still accepts its worker's write. `InMemoryDeliveryStorage` implements the rule (tokens `claim-1`, `claim-2`, … per `claimReady()` call). Third-party `ClaimingDeliveryStorage` implementations must follow it — see [UPGRADE.md](UPGRADE.md); the PHP signatures do not change, so nothing fails at compile time.
