@@ -3,6 +3,7 @@
     "description": "HMAC-signed webhook infrastructure for Yii3 — outbound signing, inbound verification, replay protection, retry policy",
     "license": "BSD-3-Clause",
     "type": "library",
+    "abandoned": "rasuvaeff/webhooks",
     "keywords": [
         "hmac",
         "replay-protection",

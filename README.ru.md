@@ -9,6 +9,11 @@
 [![License](https://poser.pugx.org/rasuvaeff/yii3-webhooks/license)](https://packagist.org/packages/rasuvaeff/yii3-webhooks)
 [English version](README.md)
 
+> **Пакет заморожен.** Он помечен abandoned в пользу
+> [`rasuvaeff/webhooks`](https://packagist.org/packages/rasuvaeff/webhooks): тот же
+> код под именем без привязки к фреймворку, развитие идёт там. Шаги перехода —
+> в `UPGRADE.md` нового пакета.
+
 Инфраструктура webhook-ов с HMAC-подписанием для Yii3: исходящая подпись,
 входящая верификация, защита от replay и политика retry доставки. Подписывает
 ровно те байты payload-а, которые вы отправляете или получаете; жёсткой
